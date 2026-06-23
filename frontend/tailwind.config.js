@@ -1,4 +1,4 @@
-/** @type {import('tailwindcss').Config} */
+git branch -M main/** @type {import('tailwindcss').Config} */
 export default {
   content: [
     "./index.html",
