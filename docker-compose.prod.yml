@@ -1,0 +1,108 @@
+name: trello-prod
+
+# Shared by the backend and the migration job so they can never drift apart.
+x-backend-env: &backend-env
+  PROJECT_NAME: "Trello REST API"
+  API_V1_STR: "/api/v1"
+  ENVIRONMENT: "production"
+  SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is required - generate one with openssl rand -hex 32}"
+  ALGORITHM: "HS256"
+  ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+  BACKEND_CORS_ORIGINS: "${BACKEND_CORS_ORIGINS:-}"
+  SQL_ECHO: "false"
+  POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+  POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+  POSTGRES_SERVER: db
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${POSTGRES_DB:-trello_api}
+  PYTHONPATH: /app
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: trello_db_prod
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+      POSTGRES_DB: "${POSTGRES_DB:-trello_api}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Deliberately no `ports:` — Postgres is reachable only from the compose
+    # network, never from the internet. Use `docker compose exec db psql` instead.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-trello_api}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging: &default-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # One-shot job: runs to completion, then the backend starts. Keeping migrations
+  # out of the backend's own startup means a crash-looping app can't re-run them.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: trello-backend:latest
+    container_name: trello_migrate_prod
+    restart: "no"
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+    logging: *default-logging
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: trello-backend:latest
+    container_name: trello_backend_prod
+    restart: unless-stopped
+    environment: *backend-env
+    # No `ports:` and no source bind-mount — nginx is the only way in, and the
+    # image is immutable.
+    expose:
+      - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *default-logging
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        # Relative path: the browser calls the same host it loaded the page from,
+        # so this works for an EC2 IP and a domain alike with no rebuild.
+        VITE_API_URL: /api/v1
+    container_name: trello_frontend_prod
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *default-logging
+
+volumes:
+  postgres_data:

@@ -36,7 +36,10 @@ A Trello-style project management application with a FastAPI backend, PostgreSQL
 |   |-- Dockerfile        # Frontend image
 |   |-- package.json      # Frontend scripts and dependencies
 |   `-- vite.config.js    # Vite configuration
-|-- docker-compose.yml    # Local full-stack Docker setup
+|-- docker-compose.yml      # Local development stack
+|-- docker-compose.prod.yml # Production stack (nginx + built assets, no bind mounts)
+|-- .env.prod.example       # Template for production secrets
+|-- DEPLOYMENT.md           # Deploying to AWS EC2
 |-- description.md
 `-- readme.md
 ```
@@ -96,6 +99,13 @@ VITE_API_URL="http://127.0.0.1:8000/api/v1"
 ```
 
 Do not commit `.env` files or real secrets.
+
+## Deployment
+
+To deploy to AWS EC2, see [DEPLOYMENT.md](DEPLOYMENT.md). Production uses
+`docker-compose.prod.yml`, which serves the built frontend through nginx and proxies
+`/api/` to the backend. The `docker-compose.yml` below is for local development only —
+it runs the Vite dev server and bind-mounts source, and should not be used on a server.
 
 ## Run With Docker Compose
 
